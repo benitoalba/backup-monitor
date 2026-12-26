@@ -1,11 +1,16 @@
 groups:
   - name: backups
+    # keep_firing_for: when the service stops or restarts, its metrics disappear, and the alerts
+    # about backups would look solved. Five minutes are enough for a restart, and for
+    # BackupMonitorDown to take over if it is something longer. That alert has it too, to give the
+    # others time to come back before Alertmanager listens to them again.
     rules:
       # 24 hours plus 30 minutes of margin: a daily backup doesn't finish at exactly the same
       # time every day, and without the margin the alert would go off on every slow night.
       - alert: BackupMissing
         expr: time() - backup_last_success_timestamp_seconds > 24 * 3600 + 30 * 60
         for: 1m
+        keep_firing_for: 5m
         labels:
           severity: critical
         annotations:
@@ -20,6 +25,7 @@ groups:
       - alert: BackupTooSmall
         expr: backup_last_size_bytes < 0.5 * backup_usual_size_bytes
         for: 1m
+        keep_firing_for: 5m
         labels:
           severity: warning
         annotations:
@@ -30,6 +36,7 @@ groups:
       - alert: BackupMonitorDown
         expr: up{job="backup-monitor"} == 0
         for: 2m
+        keep_firing_for: 5m
         labels:
           severity: critical
         annotations:

@@ -3,7 +3,7 @@
 [![CI](https://github.com/benitoalba/backup-monitor/actions/workflows/ci.yml/badge.svg)](https://github.com/benitoalba/backup-monitor/actions/workflows/ci.yml)
 
 A small service that watches server backups. Each server reports the result of its backup, and
-Prometheus warns when a good backup is missing or much smaller than usual.
+an email warns when a good one is missing or much smaller than usual.
 
 A script that fails can send an error, but a script that never ran says nothing. That is why this
 service looks for the reports that did **not** arrive.
@@ -22,6 +22,7 @@ flowchart LR
     windows["Windows server<br/>backup.ps1"] -->|"HTTP + token"| app
     app["backup-monitor<br/>Java 25"] --> db[("PostgreSQL")]
     prometheus["Prometheus<br/>alert rules"] -->|"reads /metrics"| app
+    prometheus --> alertmanager["Alertmanager"] -->|"email"| mailpit["Mailpit<br/>test inbox"]
     grafana["Grafana"] --> prometheus
     grafana -->|"read-only user"| db
     app -->|"log file"| filebeat["Filebeat"] --> elasticsearch["Elasticsearch"]
@@ -35,6 +36,7 @@ flowchart LR
 | `clients/` | The Bash and PowerShell scripts that make a backup and report it |
 | `Jenkinsfile`, `jenkins/` | The pipeline, and Jenkins itself configured as code |
 | `prometheus/` | Alert rules and their tests |
+| `alertmanager/` | Who gets an email, and how often |
 | `grafana/` | Data sources and dashboard, loaded from files |
 | `elasticsearch/` | Filebeat settings and saved searches |
 | `compose.yaml` | The whole stack |
@@ -63,6 +65,8 @@ docker compose up -d --build --wait
 | backup-monitor | http://localhost:8080/metrics | |
 | Jenkins | http://localhost:8081 | `admin`, `JENKINS_ADMIN_PASSWORD` |
 | Prometheus | http://localhost:9090/alerts | |
+| Alertmanager | http://localhost:9093 | |
+| Mailpit, the test inbox | http://localhost:8025 | |
 | Grafana | http://localhost:3000 | `admin`, `GRAFANA_ADMIN_PASSWORD` |
 | Elasticsearch | http://localhost:9200 | `elastic`, `ELASTIC_PASSWORD` |
 
@@ -79,7 +83,10 @@ docker compose exec db psql -U backup_monitor -d backup_monitor -f /demo/sample-
 ```
 
 After about a minute and a half, two alerts fire: `mail-01` has had no good backup for three days, and the last
-backup of `files-01` is almost empty.
+backup of `files-01` is almost empty. Half a minute later, one email about each arrives in the test inbox,
+http://localhost:8025:
+
+![Email with the alert about the missing backup of mail-01](docs/alert-email.png)
 
 ### Reporting a backup
 
@@ -119,7 +126,8 @@ Jenkins starts with its user, credentials and job already created from
    database. Each one runs 48 unit tests and 13 integration tests.
 3. **Oracle:** the same 13 integration tests, now against Oracle.
 4. **Compare builds:** checks that the three tools produced the same classes with the same libraries.
-5. **Alert rules:** `promtool` tests the alerts with simulated time.
+5. **Alert rules:** `promtool` tests the alerts with simulated time, and `amtool` checks the settings of the
+   emails.
 6. **Docker image, Deploy, Smoke test:** builds the image, replaces the running service and
    makes a real backup against it.
 
@@ -128,7 +136,7 @@ If a stage fails, the next ones don't run, so broken code is not deployed.
 This Jenkins can control Docker on the computer where it runs, so it must not be open to the
 internet. The public proof is [GitHub Actions](.github/workflows/ci.yml): on every push it starts
 the whole stack on a clean machine, runs this Jenkins job and fails if it isn't green. Then it checks that a
-missing backup really fires its alert and that the logs reach Elasticsearch.
+missing backup really ends in an email and that the logs reach Elasticsearch.
 
 ## Maven, Gradle and Ant
 
@@ -161,6 +169,15 @@ A real project would use only one. The integration tests need a PostgreSQL in `T
 
 The usual size is the **median** of up to 10 earlier backups. One huge backup changes an average a
 lot and a median very little.
+
+Prometheus decides what is a problem, and [Alertmanager](alertmanager/alertmanager.yml) decides who hears about it and when:
+
+- **One email for each kind of alert**, with all its servers. A network failure that stops 50 backups is one email.
+- **A reminder every 24 hours** while the problem is still there, and another email when it is solved.
+- **If the monitor itself is down, only that alert is sent.** Its metrics disappear, and without this rule
+  a missing backup would be reported as solved.
+
+The emails stay in Mailpit, an inbox for tests, so nothing leaves the computer.
 
 ## Searching the logs
 
@@ -202,7 +219,9 @@ and the driver is not part of the deployed service.
 
 ## Limits
 
-- The alerts are visible in Prometheus and Grafana, but nobody gets a message. That needs Alertmanager.
+- The emails only reach a test inbox. Real ones need a mail server and its password.
+- If Prometheus stops, nobody is warned, and Alertmanager reports the open alerts as solved. Something outside this
+  computer has to watch it.
 - A server that has never reported is unknown, so it can't be missing.
 - All the servers share one token. One for each would make it possible to revoke only one.
 - The service speaks plain HTTP. Outside one computer it needs HTTPS in front of it.
@@ -219,7 +238,7 @@ and the driver is not part of the deployed service.
 # backup-monitor (Español)
 
 Un servicio pequeño que vigila las copias de seguridad de los servidores. Cada servidor informa del
-resultado de su copia, y Prometheus avisa cuando falta una copia buena o cuando pesa mucho menos de lo
+resultado de su copia, y un correo avisa cuando falta una copia buena o cuando pesa mucho menos de lo
 habitual.
 
 Un script que falla puede enviar un error, pero uno que no se ha ejecutado no dice nada. Por eso este
@@ -235,6 +254,7 @@ flowchart LR
     windows["Servidor Windows<br/>backup.ps1"] -->|"HTTP + token"| app
     app["backup-monitor<br/>Java 25"] --> db[("PostgreSQL")]
     prometheus["Prometheus<br/>reglas de alerta"] -->|"lee /metrics"| app
+    prometheus --> alertmanager["Alertmanager"] -->|"correo"| mailpit["Mailpit<br/>buzón de pruebas"]
     grafana["Grafana"] --> prometheus
     grafana -->|"usuario de solo lectura"| db
     app -->|"archivo de log"| filebeat["Filebeat"] --> elasticsearch["Elasticsearch"]
@@ -248,6 +268,7 @@ flowchart LR
 | `clients/` | Los scripts de Bash y PowerShell que hacen una copia e informan |
 | `Jenkinsfile`, `jenkins/` | El pipeline, y el propio Jenkins configurado como código |
 | `prometheus/` | Reglas de alerta y sus tests |
+| `alertmanager/` | Quién recibe un correo, y cada cuánto |
 | `grafana/` | Orígenes de datos y panel, cargados desde archivos |
 | `elasticsearch/` | Configuración de Filebeat y búsquedas guardadas |
 | `compose.yaml` | Todo el entorno |
@@ -276,6 +297,8 @@ docker compose up -d --build --wait
 | backup-monitor | http://localhost:8080/metrics | |
 | Jenkins | http://localhost:8081 | `admin`, `JENKINS_ADMIN_PASSWORD` |
 | Prometheus | http://localhost:9090/alerts | |
+| Alertmanager | http://localhost:9093 | |
+| Mailpit, el buzón de pruebas | http://localhost:8025 | |
 | Grafana | http://localhost:3000 | `admin`, `GRAFANA_ADMIN_PASSWORD` |
 | Elasticsearch | http://localhost:9200 | `elastic`, `ELASTIC_PASSWORD` |
 
@@ -292,7 +315,8 @@ docker compose exec db psql -U backup_monitor -d backup_monitor -f /demo/sample-
 ```
 
 Al cabo de un minuto y medio saltan dos alertas: `mail-01` lleva tres días sin una copia buena, y la última
-copia de `files-01` está casi vacía.
+copia de `files-01` está casi vacía. Medio minuto después llega un correo sobre cada una al buzón de pruebas,
+http://localhost:8025.
 
 ### Informar de una copia
 
@@ -331,7 +355,8 @@ Jenkins arranca con su usuario, sus credenciales y su tarea ya creados a partir 
 3. **Oracle:** los mismos 13 tests de integración, ahora contra Oracle.
 4. **Compare builds:** comprueba que las tres herramientas han producido las mismas clases con las mismas
    librerías.
-5. **Alert rules:** `promtool` prueba las alertas con tiempo simulado.
+5. **Alert rules:** `promtool` prueba las alertas con tiempo simulado, y `amtool` comprueba la configuración de
+   los correos.
 6. **Docker image, Deploy, Smoke test:** crea la imagen, sustituye el servicio en marcha y hace una copia
    real contra él.
 
@@ -340,7 +365,7 @@ Si una etapa falla, las siguientes no se ejecutan, así que el código roto no s
 Este Jenkins puede controlar el Docker del ordenador donde funciona, así que no debe estar abierto a
 internet. La prueba pública es [GitHub Actions](.github/workflows/ci.yml): en cada push arranca todo el entorno
 en una máquina limpia, ejecuta esta tarea de Jenkins y falla si no termina en verde. Después comprueba
-que una copia que falta hace saltar su alerta de verdad y que los logs llegan a Elasticsearch.
+que una copia que falta acaba de verdad en un correo y que los logs llegan a Elasticsearch.
 
 ## Maven, Gradle y Ant
 
@@ -373,6 +398,15 @@ Un proyecto real usaría solo uno. Los tests de integración necesitan un Postgr
 
 El tamaño habitual es la **mediana** de hasta 10 copias anteriores. Una copia enorme cambia mucho una
 media y muy poco una mediana.
+
+Prometheus decide qué es un problema, y [Alertmanager](alertmanager/alertmanager.yml) decide a quién se avisa y cuándo:
+
+- **Un correo por cada tipo de alerta**, con todos sus servidores. Un fallo de red que impide 50 copias es un solo correo.
+- **Un recordatorio cada 24 horas** mientras el problema continúa, y otro correo cuando se resuelve.
+- **Si lo que falla es el propio monitor, solo se envía esa alerta.** Sus métricas desaparecen, y sin esta regla
+  una copia que falta aparecería como resuelta.
+
+Los correos se quedan en Mailpit, un buzón para pruebas, así que nada sale del ordenador.
 
 ## Buscar en los logs
 
@@ -414,8 +448,9 @@ parte del servicio desplegado.
 
 ## Límites
 
-- Las alertas se ven en Prometheus y en Grafana, pero nadie recibe un mensaje. Para eso hace falta
-  Alertmanager.
+- Los correos solo llegan a un buzón de pruebas. Los de verdad necesitan un servidor de correo y su contraseña.
+- Si se para Prometheus, nadie recibe un aviso, y Alertmanager da por resueltas las alertas abiertas. Tiene que
+  vigilarlo algo que esté fuera de este ordenador.
 - Un servidor que nunca ha informado es desconocido, así que no se puede echar en falta.
 - Todos los servidores comparten un token. Con uno para cada uno se podría anular solo el afectado.
 - El servicio usa HTTP sin cifrar. Fuera de un solo ordenador necesita HTTPS por delante.

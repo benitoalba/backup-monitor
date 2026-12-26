@@ -1,0 +1,27 @@
+# Sends the alerts of Prometheus by email. The emails go to Mailpit, a test inbox in this same
+# stack, so nothing leaves this computer. To send real ones, change the server and the addresses,
+# remove smtp_require_tls and give the password in a file, with smtp_auth_password_file.
+global:
+  smtp_smarthost: mailpit:1025
+  smtp_from: backup-monitor@example.com
+  smtp_require_tls: false
+
+route:
+  receiver: admins
+  # One email for each kind of alert, with all its servers. If a network failure stops 50
+  # backups, that is one email and not 50.
+  group_by: [alertname]
+  group_wait: 30s # so that alerts that start together travel in the same email
+  group_interval: 5m # after the first email, news of that alert every 5 minutes at most
+  repeat_interval: 24h # a daily reminder while nothing changes
+
+receivers:
+  - name: admins
+    email_configs:
+      - to: admins@example.com
+        send_resolved: true
+
+# While the monitor is down there is no news of any backup, so only that alert is sent.
+inhibit_rules:
+  - source_matchers: [alertname = BackupMonitorDown]
+    target_matchers: [alertname =~ "BackupMissing|BackupTooSmall"]

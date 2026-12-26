@@ -54,7 +54,7 @@ jobs:
       - name: Run the Jenkins job
         run: scripts/run-pipeline.sh
 
-      - name: A missing backup and a tiny one trigger their alerts
+      - name: A missing backup and a tiny one end in an email
         run: scripts/check-alerts.sh
 
       - name: The logs can be searched in Elasticsearch

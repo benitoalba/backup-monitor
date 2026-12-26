@@ -101,6 +101,7 @@ pipeline {
             steps {
                 sh 'promtool check config prometheus/prometheus.yml'
                 sh 'promtool test rules prometheus/alerts.test.yml'
+                sh 'amtool check-config alertmanager/alertmanager.yml'
             }
         }
 

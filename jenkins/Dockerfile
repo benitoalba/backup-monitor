@@ -3,6 +3,7 @@
 FROM maven:3.10.3-eclipse-temurin-25 AS maven
 FROM docker:29.10.2-cli AS docker
 FROM prom/prometheus:v3.13.7 AS prometheus
+FROM prom/alertmanager:v0.35.1 AS alertmanager
 
 FROM jenkins/jenkins:2.580.3-lts-jdk25
 
@@ -10,6 +11,7 @@ USER root
 
 COPY --from=maven /usr/share/maven /opt/maven
 COPY --from=prometheus /bin/promtool /usr/local/bin/promtool
+COPY --from=alertmanager /bin/amtool /usr/local/bin/amtool
 COPY --from=docker /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=docker /usr/local/libexec/docker/cli-plugins /usr/local/libexec/docker/cli-plugins
 

@@ -56,9 +56,24 @@ tests:
             exp_annotations:
               summary: "No good backup of web-01 (files) in the last 24 hours"
               description: "The last good one was 1d 1h 50m 0s ago."
-      - eval_time: 26h1m
+      - eval_time: 26h6m # 5 minutes later, because of keep_firing_for
         alertname: BackupMissing
         exp_alerts: []
+
+  - name: The service restarts while a backup is missing
+    interval: 1m
+    input_series:
+      # "stale" is what Prometheus stores when a metric disappears. It is back 4 minutes later.
+      - series: 'backup_last_success_timestamp_seconds{server="web-01", backup_job="files"}'
+        values: "0x1499 stale _x3 0x60"
+    alert_rule_test:
+      - eval_time: 25h3m
+        alertname: BackupMissing
+        exp_alerts:
+          - exp_labels: {severity: critical, server: web-01, backup_job: files}
+            exp_annotations:
+              summary: "No good backup of web-01 (files) in the last 24 hours"
+              description: "The last good one was 1d 0h 59m 0s ago."
 
   - name: Sizes compared with the usual one
     interval: 1m
@@ -86,7 +101,7 @@ tests:
     interval: 1m
     input_series:
       - series: 'up{job="backup-monitor", instance="app:8080"}'
-        values: "1x4 0x10"
+        values: "1x4 0x10 1x10" # down from minute 5 to 15
     alert_rule_test:
       - eval_time: 6m
         alertname: BackupMonitorDown
@@ -98,3 +113,13 @@ tests:
             exp_annotations:
               summary: "backup-monitor doesn't answer"
               description: "While it is down, nobody is checking the backups."
+      - eval_time: 19m # it is back, but the other alerts need time to return
+        alertname: BackupMonitorDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: backup-monitor, instance: "app:8080"}
+            exp_annotations:
+              summary: "backup-monitor doesn't answer"
+              description: "While it is down, nobody is checking the backups."
+      - eval_time: 22m
+        alertname: BackupMonitorDown
+        exp_alerts: []
