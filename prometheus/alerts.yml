@@ -1,0 +1,37 @@
+groups:
+  - name: backups
+    rules:
+      # 24 hours plus 30 minutes of margin: a daily backup doesn't finish at exactly the same
+      # time every day, and without the margin the alert would go off on every slow night.
+      - alert: BackupMissing
+        expr: time() - backup_last_success_timestamp_seconds > 24 * 3600 + 30 * 60
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No good backup of {{ $labels.server }} ({{ $labels.backup_job }}) in the last 24 hours"
+          # The service sends 0 when a job has never had a good backup.
+          description: >-
+            {{ if gt $value 1e9 }}There has never been a good one.{{ else }}The last good one was
+            {{ $value | humanizeDuration }} ago.{{ end }}
+
+      # The usual size is the median of up to 10 earlier backups. The service only publishes it
+      # when there are at least 3, so new jobs can't trigger this alert.
+      - alert: BackupTooSmall
+        expr: backup_last_size_bytes < 0.5 * backup_usual_size_bytes
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The last backup of {{ $labels.server }} ({{ $labels.backup_job }}) is much smaller than usual"
+          description: "It has {{ $value | humanize1024 }}B, less than half of the usual size."
+
+      # Without this one, a stopped monitor would look the same as "everything is fine".
+      - alert: BackupMonitorDown
+        expr: up{job="backup-monitor"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "backup-monitor doesn't answer"
+          description: "While it is down, nobody is checking the backups."

@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Ant has no conventions: every folder and every step is written here. -->
+<project name="backup-monitor" default="package" xmlns:ivy="antlib:org.apache.ivy.ant">
+
+  <property name="out" value="ant-build"/>
+  <property name="main.class" value="io.github.benitoalba.backupmonitor.App"/>
+
+  <target name="clean" description="Deletes everything this build creates">
+    <delete dir="${out}"/>
+  </target>
+
+  <target name="libraries" description="Downloads the libraries with Ivy">
+    <ivy:retrieve conf="runtime" pattern="${out}/lib/[artifact]-[revision].[ext]" type="jar,bundle" sync="true"/>
+    <ivy:retrieve conf="test" pattern="${out}/test-lib/[artifact]-[revision].[ext]" type="jar,bundle" sync="true"/>
+    <path id="main.path">
+      <fileset dir="${out}/lib" includes="*.jar"/>
+    </path>
+    <path id="test.path">
+      <pathelement location="${out}/classes"/>
+      <pathelement location="${out}/test-classes"/>
+      <fileset dir="${out}/test-lib" includes="*.jar"/>
+    </path>
+  </target>
+
+  <target name="compile" depends="libraries" description="Compiles the service and its tests">
+    <mkdir dir="${out}/classes"/>
+    <mkdir dir="${out}/test-classes"/>
+    <javac srcdir="src/main/java" destdir="${out}/classes" classpathref="main.path"
+           release="25" encoding="UTF-8" includeantruntime="false" debug="true"/>
+    <copy todir="${out}/classes">
+      <fileset dir="src/main/resources"/>
+    </copy>
+    <javac srcdir="src/test/java" destdir="${out}/test-classes" classpathref="test.path"
+           release="25" encoding="UTF-8" includeantruntime="false" debug="true"/>
+  </target>
+
+  <target name="test" depends="compile" description="Runs the unit tests (*Test)">
+    <run-tests pattern="**/*Test.class" reports="${out}/test-reports"/>
+  </target>
+
+  <target name="package" depends="test" description="Creates the jar">
+    <manifestclasspath property="jar.class.path" jarfile="${out}/backup-monitor.jar">
+      <classpath refid="main.path"/>
+    </manifestclasspath>
+    <jar destfile="${out}/backup-monitor.jar" basedir="${out}/classes">
+      <manifest>
+        <attribute name="Main-Class" value="${main.class}"/>
+        <attribute name="Class-Path" value="${jar.class.path}"/>
+      </manifest>
+    </jar>
+  </target>
+
+  <target name="verify" depends="package" description="Runs the integration tests (*IT)">
+    <run-tests pattern="**/*IT.class" reports="${out}/integration-test-reports"/>
+  </target>
+
+  <macrodef name="run-tests">
+    <attribute name="pattern"/>
+    <attribute name="reports"/>
+    <sequential>
+      <mkdir dir="@{reports}"/>
+      <junitlauncher printsummary="true" failureproperty="tests.failed">
+        <classpath refid="test.path"/>
+        <testclasses outputdir="@{reports}">
+          <fileset dir="${out}/test-classes" includes="@{pattern}"/>
+          <listener type="legacy-xml" useLegacyReportingName="false"/>
+        </testclasses>
+      </junitlauncher>
+      <fail if="tests.failed" message="There are failed tests. See @{reports}"/>
+    </sequential>
+  </macrodef>
+</project>

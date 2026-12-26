@@ -1,0 +1,100 @@
+# Tests for alerts.yml. promtool simulates the passing of time, so a missing backup of more
+# than 24 hours is tested in milliseconds: promtool test rules alerts.test.yml
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: A backup that was good at minute 0 and never came again
+    interval: 1m
+    input_series:
+      - series: 'backup_last_success_timestamp_seconds{server="web-01", backup_job="files"}'
+        values: "0x1600"
+    alert_rule_test:
+      - eval_time: 24h
+        alertname: BackupMissing
+        exp_alerts: []
+      - eval_time: 24h30m # exactly at the limit
+        alertname: BackupMissing
+        exp_alerts: []
+      - eval_time: 24h32m
+        alertname: BackupMissing
+        exp_alerts:
+          - exp_labels: {severity: critical, server: web-01, backup_job: files}
+            exp_annotations:
+              summary: "No good backup of web-01 (files) in the last 24 hours"
+              description: "The last good one was 1d 0h 32m 0s ago."
+
+  - name: A daily backup that ends 20 minutes later than the day before
+    interval: 1m
+    input_series:
+      # Good backups at minute 0, at 24 h 20 min (87600 s) and no gap over the limit.
+      - series: 'backup_last_success_timestamp_seconds{server="web-01", backup_job="files"}'
+        values: "0x1459 87600x1400"
+    alert_rule_test:
+      - eval_time: 24h19m
+        alertname: BackupMissing
+        exp_alerts: []
+      - eval_time: 25h
+        alertname: BackupMissing
+        exp_alerts: []
+      - eval_time: 47h
+        alertname: BackupMissing
+        exp_alerts: []
+
+  - name: The alert goes away when a good backup arrives
+    interval: 1m
+    input_series:
+      - series: 'backup_last_success_timestamp_seconds{server="web-01", backup_job="files"}'
+        values: "0x1559 93600x60" # the new one arrives after 26 hours
+    alert_rule_test:
+      - eval_time: 25h50m
+        alertname: BackupMissing
+        exp_alerts:
+          - exp_labels: {severity: critical, server: web-01, backup_job: files}
+            exp_annotations:
+              summary: "No good backup of web-01 (files) in the last 24 hours"
+              description: "The last good one was 1d 1h 50m 0s ago."
+      - eval_time: 26h1m
+        alertname: BackupMissing
+        exp_alerts: []
+
+  - name: Sizes compared with the usual one
+    interval: 1m
+    input_series:
+      - series: 'backup_last_size_bytes{server="small", backup_job="files"}'
+        values: "419430400x10" # 400 MiB, 40% of the usual size
+      - series: 'backup_usual_size_bytes{server="small", backup_job="files"}'
+        values: "1048576000x10"
+      - series: 'backup_last_size_bytes{server="normal", backup_job="files"}'
+        values: "629145600x10" # 60%
+      - series: 'backup_usual_size_bytes{server="normal", backup_job="files"}'
+        values: "1048576000x10"
+      - series: 'backup_last_size_bytes{server="new", backup_job="files"}'
+        values: "1x10" # no usual size yet
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: BackupTooSmall
+        exp_alerts:
+          - exp_labels: {severity: warning, server: small, backup_job: files}
+            exp_annotations:
+              summary: "The last backup of small (files) is much smaller than usual"
+              description: "It has 400MiB, less than half of the usual size."
+
+  - name: The service stops answering
+    interval: 1m
+    input_series:
+      - series: 'up{job="backup-monitor", instance="app:8080"}'
+        values: "1x4 0x10"
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: BackupMonitorDown
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: BackupMonitorDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: backup-monitor, instance: "app:8080"}
+            exp_annotations:
+              summary: "backup-monitor doesn't answer"
+              description: "While it is down, nobody is checking the backups."

@@ -1,0 +1,5 @@
+# The same line endings on Windows and Linux: scripts with CRLF fail inside containers
+* text=auto eol=lf
+*.bat text eol=crlf
+*.jar binary
+*.png binary

@@ -1,0 +1,22 @@
+apiVersion: 1
+datasources:
+  # The current state of each backup, and the alerts
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    url: http://prometheus:9090
+    isDefault: true
+    jsonData:
+      timeInterval: 15s
+  # The complete history, with a user that can only read
+  - name: PostgreSQL
+    uid: postgres
+    type: grafana-postgresql-datasource
+    url: db:5432
+    user: grafana_reader
+    jsonData:
+      database: backup_monitor
+      sslmode: disable # both containers share a private Docker network
+      postgresVersion: 1500
+    secureJsonData:
+      password: $GRAFANA_DB_PASSWORD

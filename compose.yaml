@@ -1,0 +1,117 @@
+# Starts everything: docker compose up -d --build --wait
+# All ports listen on 127.0.0.1, so only this computer can reach them.
+name: backup-monitor
+
+services:
+  app:
+    build: .
+    # Jenkins sets APP_VERSION to its build number when it deploys.
+    image: backup-monitor:${APP_VERSION:-local}
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/backup_monitor
+      DB_USER: backup_monitor
+      DB_PASSWORD: ${DB_PASSWORD:?Copy .env.example to .env first}
+      BACKUP_TOKEN: ${BACKUP_TOKEN:?Copy .env.example to .env first}
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    # The service writes no files and needs no special permissions.
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+  db:
+    image: postgres:18.7-alpine
+    environment:
+      POSTGRES_USER: backup_monitor
+      POSTGRES_DB: backup_monitor
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Copy .env.example to .env first}
+      GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:?Copy .env.example to .env first}
+    volumes:
+      - db-data:/var/lib/postgresql
+      - ./db/create-reader.sh:/docker-entrypoint-initdb.d/create-reader.sh:ro
+      - ./demo:/demo:ro
+    healthcheck:
+      # Over TCP: while PostgreSQL prepares a new database it only listens on its local socket.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "backup_monitor"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v3.13.7
+    volumes:
+      - ./prometheus:/etc/prometheus:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:13.4.1
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Copy .env.example to .env first}
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana-dashboards/backups.json
+      GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:?Copy .env.example to .env first}
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana-dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  jenkins:
+    build: ./jenkins
+    image: backup-monitor-jenkins:local
+    environment:
+      JENKINS_ADMIN_PASSWORD: ${JENKINS_ADMIN_PASSWORD:?Copy .env.example to .env first}
+      BACKUP_TOKEN: ${BACKUP_TOKEN:?Copy .env.example to .env first}
+      DB_PASSWORD: ${DB_PASSWORD:?Copy .env.example to .env first}
+    volumes:
+      - jenkins-data:/var/jenkins_home
+      # The job builds what is committed on "main", so it only needs the Git history. This way
+      # Jenkins can't read .env.
+      - ./.git:/repo/.git:ro
+      # Lets the pipeline build images and deploy. Whoever controls this socket controls
+      # Docker on this computer, so this Jenkins must never be open to a network.
+      - /var/run/docker.sock:/var/run/docker.sock
+    group_add:
+      - "${DOCKER_GID:-0}"
+    ports:
+      - "127.0.0.1:8081:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/login"]
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      retries: 12
+    restart: unless-stopped
+
+volumes:
+  db-data:
+  prometheus-data:
+  grafana-data:
+  jenkins-data:

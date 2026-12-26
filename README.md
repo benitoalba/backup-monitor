@@ -1,0 +1,361 @@
+# backup-monitor
+
+[![CI](https://github.com/benitoalba/backup-monitor/actions/workflows/ci.yml/badge.svg)](https://github.com/benitoalba/backup-monitor/actions/workflows/ci.yml)
+
+A small service that watches server backups. Each server reports the result of its backup, and
+Prometheus warns when a good backup is missing or much smaller than usual.
+
+A script that fails can send an error, but a script that never ran says nothing. That is why this
+service looks for the reports that did **not** arrive.
+
+This is a personal project. All the servers and data in it are invented.
+
+*[Versión en español más abajo](#espanol)*
+
+![Grafana dashboard with six backup jobs: one without a good backup for three days and one much smaller than usual](docs/grafana-dashboard.png)
+
+## How it works
+
+```mermaid
+flowchart LR
+    linux["Linux server<br/>backup.sh"] -->|"HTTP + token"| app
+    windows["Windows server<br/>backup.ps1"] -->|"HTTP + token"| app
+    app["backup-monitor<br/>Java 25"] --> db[("PostgreSQL")]
+    prometheus["Prometheus<br/>alert rules"] -->|"reads /metrics"| app
+    grafana["Grafana"] --> prometheus
+    grafana -->|"read-only user"| db
+    jenkins["Jenkins"] -->|"builds, tests, deploys"| app
+```
+
+| Folder or file | Contents |
+|---|---|
+| `src/` | The Java service and its tests |
+| `pom.xml`, `build.gradle.kts`, `build.xml` + `ivy.xml` | The same code built with Maven, Gradle and Ant |
+| `clients/` | The Bash and PowerShell scripts that make a backup and report it |
+| `Jenkinsfile`, `jenkins/` | The pipeline, and Jenkins itself configured as code |
+| `prometheus/` | Alert rules and their tests |
+| `grafana/` | Data sources and dashboard, loaded from files |
+| `compose.yaml` | The whole stack |
+| `scripts/` | Smoke test, comparison of the three builds and other checks |
+
+## Running it
+
+You need Git and Docker, and nothing else: Java and the build tools run in containers. Clone the
+repository (Jenkins reads its Git history, so a ZIP is not enough), create the settings file and
+change the passwords in it:
+
+```
+git clone https://github.com/benitoalba/backup-monitor.git
+cd backup-monitor
+cp .env.example .env
+```
+
+One command starts everything:
+
+```
+docker compose up -d --build --wait
+```
+
+| Service | Address | User |
+|---|---|---|
+| backup-monitor | http://localhost:8080/metrics | |
+| Jenkins | http://localhost:8081 | `admin`, `JENKINS_ADMIN_PASSWORD` |
+| Prometheus | http://localhost:9090/alerts | |
+| Grafana | http://localhost:3000 | `admin`, `GRAFANA_ADMIN_PASSWORD` |
+
+On Linux, set `DOCKER_GID` in `.env` too, as explained there. `docker compose down` stops
+everything, and `docker compose down -v` also deletes the data.
+
+### Seeing an alert
+
+This loads two weeks of invented backups for five servers:
+
+```
+docker compose exec db psql -U backup_monitor -d backup_monitor -f /demo/sample-history.sql
+```
+
+After about a minute and a half, two alerts fire: `mail-01` has had no good backup for three days, and the last
+backup of `files-01` is almost empty.
+
+### Reporting a backup
+
+```bash
+export BACKUP_TOKEN=...   # the one in .env
+clients/bash/backup.sh clients/sample-data backups
+```
+
+```powershell
+$env:BACKUP_TOKEN = '...'
+clients\powershell\backup.ps1 -Source clients\sample-data -Destination backups
+```
+
+Both scripts send this to `POST /api/backups`, with the token in the `Authorization: Bearer` header:
+
+```json
+{
+  "server": "web-01",
+  "job": "files",
+  "status": "success",
+  "sizeBytes": 862640000,
+  "durationSeconds": 19,
+  "checksum": "SHA-256 of the file"
+}
+```
+
+## The Jenkins pipeline
+
+![Jenkins pipeline with all its stages green](docs/jenkins-pipeline.png)
+
+Jenkins starts with its user, credentials and job already created from
+[`jenkins/jenkins.yaml`](jenkins/jenkins.yaml). To run the job, press "Build Now" or use
+`scripts/run-pipeline.sh`. It builds what is committed on the `main` branch of your folder:
+
+1. **Test database:** starts a temporary PostgreSQL.
+2. **Build and test:** Maven, Gradle and Ant at the same time, each with its own database. Each
+   one runs 45 unit tests and 13 integration tests.
+3. **Compare builds:** checks that the three produced the same classes with the same libraries.
+4. **Alert rules:** `promtool` tests the alerts with simulated time.
+5. **Docker image, Deploy, Smoke test:** builds the image, replaces the running service and
+   makes a real backup against it.
+
+If a stage fails, the next ones don't run, so broken code is not deployed.
+
+This Jenkins can control Docker on the computer where it runs, so it must not be open to the
+internet. The public proof is [GitHub Actions](.github/workflows/ci.yml): on every push it starts
+the whole stack on a clean machine, runs this Jenkins job and fails if it isn't green. Then it checks that a
+missing backup really fires its alert.
+
+## Maven, Gradle and Ant
+
+| | Maven | Gradle | Ant |
+|---|---|---|---|
+| File | `pom.xml` (XML) | `build.gradle.kts` (Kotlin) | `build.xml` (XML) |
+| What you write | *What* the project is. The steps are already defined | What it is, plus code where you need it | *How* to do each step |
+| Order of the work | A fixed list of phases: `compile`, `test`, `package`, `verify`... | A graph of tasks | Targets joined with `depends` |
+| Folders | A convention: `src/main/java`, `src/test/java`, `target` | The same convention, with `build` | None. You name each one |
+| Libraries | Included | Included | Not included. Here, Ivy downloads them |
+| If nothing changed | Runs the tests again | Skips every task whose inputs are the same, tests included | Runs the tests again |
+| Version of the tool | The one installed | The project's `gradlew` downloads the right one | The one installed |
+| Unit tests | `mvn package` | `./gradlew build` | `ant package` |
+| All the tests | `mvn verify` | `./gradlew build integrationTest` | `ant verify` |
+
+Maven is the most predictable, because all its projects look alike. Gradle is more flexible and
+usually faster in large projects, but its build is a program that somebody has to understand. Ant is
+mostly found in older projects: it is easy to follow, but everything has to be written by hand.
+
+A real project would use only one. The integration tests need a PostgreSQL in `TEST_DB_URL`,
+`TEST_DB_USER` and `TEST_DB_PASSWORD`; the pipeline prepares it.
+
+## Alerts
+
+| Alert | When | Why |
+|---|---|---|
+| `BackupMissing` | No good backup for 24 hours, plus 30 minutes of margin | A daily backup doesn't end at the same minute every day |
+| `BackupTooSmall` | The last one is less than half of the usual size | It "worked", but there is probably almost nothing in it |
+| `BackupMonitorDown` | The service hasn't answered for 2 minutes | With the monitor down, silence would look like good news |
+
+The usual size is the **median** of up to 10 earlier backups. One huge backup changes an average a
+lot and a median very little.
+
+## Design decisions
+
+- **The metrics come from the database at every read**, so they are right after a restart. If the
+  database is down, `/metrics` fails and `BackupMonitorDown` fires. Showing old numbers would hide
+  the problem.
+- **Few libraries:** the web server is the one in the JDK. The rest are the PostgreSQL driver, Gson
+  for JSON and the official Prometheus client.
+- **The token never appears in a command line**, where other users of the server could see it.
+- **Retiring a server** is done with `scripts/remove-server.sh`, not over HTTP. With an HTTP
+  endpoint, a token stolen from one server could hide the backups of all the others.
+- **Ports only listen on 127.0.0.1**, Grafana uses a database user that can only read, and the service
+  runs without root on a read-only file system.
+
+## Limits
+
+- The alerts are visible in Prometheus and Grafana, but nobody gets a message. That needs Alertmanager.
+- A server that has never reported is unknown, so it can't be missing.
+- All the servers share one token. One for each would make it possible to revoke only one.
+- The service speaks plain HTTP. Outside one computer it needs HTTPS in front of it.
+- Jenkins runs the builds itself. A shared one should use separate agents.
+- A good report says that the file was created, not that it can be restored. Only a restore test
+  proves that.
+
+---
+
+<a id="espanol"></a>
+
+# backup-monitor (Español)
+
+Un servicio pequeño que vigila las copias de seguridad de los servidores. Cada servidor informa del
+resultado de su copia, y Prometheus avisa cuando falta una copia buena o cuando pesa mucho menos de lo
+habitual.
+
+Un script que falla puede enviar un error, pero uno que no se ha ejecutado no dice nada. Por eso este
+servicio busca los informes que **no** han llegado.
+
+Es un proyecto personal. Todos los servidores y datos son inventados.
+
+## Cómo funciona
+
+```mermaid
+flowchart LR
+    linux["Servidor Linux<br/>backup.sh"] -->|"HTTP + token"| app
+    windows["Servidor Windows<br/>backup.ps1"] -->|"HTTP + token"| app
+    app["backup-monitor<br/>Java 25"] --> db[("PostgreSQL")]
+    prometheus["Prometheus<br/>reglas de alerta"] -->|"lee /metrics"| app
+    grafana["Grafana"] --> prometheus
+    grafana -->|"usuario de solo lectura"| db
+    jenkins["Jenkins"] -->|"compila, prueba, despliega"| app
+```
+
+| Carpeta o archivo | Contenido |
+|---|---|
+| `src/` | El servicio en Java y sus tests |
+| `pom.xml`, `build.gradle.kts`, `build.xml` + `ivy.xml` | El mismo código compilado con Maven, Gradle y Ant |
+| `clients/` | Los scripts de Bash y PowerShell que hacen una copia e informan |
+| `Jenkinsfile`, `jenkins/` | El pipeline, y el propio Jenkins configurado como código |
+| `prometheus/` | Reglas de alerta y sus tests |
+| `grafana/` | Orígenes de datos y panel, cargados desde archivos |
+| `compose.yaml` | Todo el entorno |
+| `scripts/` | Prueba de humo, comparación de las tres compilaciones y otras comprobaciones |
+
+## Cómo ejecutarlo
+
+Solo hacen falta Git y Docker: Java y las herramientas de compilación funcionan en contenedores. Clona
+el repositorio (Jenkins lee su historial de Git, así que un ZIP no sirve), crea el archivo de
+configuración y cambia sus contraseñas:
+
+```
+git clone https://github.com/benitoalba/backup-monitor.git
+cd backup-monitor
+cp .env.example .env
+```
+
+Un solo comando lo arranca todo:
+
+```
+docker compose up -d --build --wait
+```
+
+| Servicio | Dirección | Usuario |
+|---|---|---|
+| backup-monitor | http://localhost:8080/metrics | |
+| Jenkins | http://localhost:8081 | `admin`, `JENKINS_ADMIN_PASSWORD` |
+| Prometheus | http://localhost:9090/alerts | |
+| Grafana | http://localhost:3000 | `admin`, `GRAFANA_ADMIN_PASSWORD` |
+
+En Linux, rellena también `DOCKER_GID` en `.env`, como se explica allí. `docker compose down` lo para
+todo, y `docker compose down -v` borra además los datos.
+
+### Ver una alerta
+
+Esto carga dos semanas de copias inventadas de cinco servidores:
+
+```
+docker compose exec db psql -U backup_monitor -d backup_monitor -f /demo/sample-history.sql
+```
+
+Al cabo de un minuto y medio saltan dos alertas: `mail-01` lleva tres días sin una copia buena, y la última
+copia de `files-01` está casi vacía.
+
+### Informar de una copia
+
+```bash
+export BACKUP_TOKEN=...   # el de .env
+clients/bash/backup.sh clients/sample-data backups
+```
+
+```powershell
+$env:BACKUP_TOKEN = '...'
+clients\powershell\backup.ps1 -Source clients\sample-data -Destination backups
+```
+
+Los dos scripts envían esto a `POST /api/backups`, con el token en la cabecera `Authorization: Bearer`:
+
+```json
+{
+  "server": "web-01",
+  "job": "files",
+  "status": "success",
+  "sizeBytes": 862640000,
+  "durationSeconds": 19,
+  "checksum": "SHA-256 del archivo"
+}
+```
+
+## El pipeline de Jenkins
+
+Jenkins arranca con su usuario, sus credenciales y su tarea ya creados a partir de
+[`jenkins/jenkins.yaml`](jenkins/jenkins.yaml). Para ejecutar la tarea, pulsa "Build Now" o usa
+`scripts/run-pipeline.sh`. Compila lo que esté confirmado en la rama `main` de tu carpeta:
+
+1. **Test database:** arranca un PostgreSQL temporal.
+2. **Build and test:** Maven, Gradle y Ant a la vez, cada uno con su base de datos. Cada uno ejecuta
+   45 tests unitarios y 13 de integración.
+3. **Compare builds:** comprueba que los tres han producido las mismas clases con las mismas librerías.
+4. **Alert rules:** `promtool` prueba las alertas con tiempo simulado.
+5. **Docker image, Deploy, Smoke test:** crea la imagen, sustituye el servicio en marcha y hace una copia
+   real contra él.
+
+Si una etapa falla, las siguientes no se ejecutan, así que el código roto no se despliega.
+
+Este Jenkins puede controlar el Docker del ordenador donde funciona, así que no debe estar abierto a
+internet. La prueba pública es [GitHub Actions](.github/workflows/ci.yml): en cada push arranca todo el entorno
+en una máquina limpia, ejecuta esta tarea de Jenkins y falla si no termina en verde. Después comprueba
+que una copia que falta hace saltar su alerta de verdad.
+
+## Maven, Gradle y Ant
+
+| | Maven | Gradle | Ant |
+|---|---|---|---|
+| Archivo | `pom.xml` (XML) | `build.gradle.kts` (Kotlin) | `build.xml` (XML) |
+| Qué escribes | *Qué* es el proyecto. Los pasos ya están definidos | Qué es, y código donde haga falta | *Cómo* se hace cada paso |
+| Orden del trabajo | Una lista fija de fases: `compile`, `test`, `package`, `verify`... | Un grafo de tareas | Objetivos unidos con `depends` |
+| Carpetas | Una convención: `src/main/java`, `src/test/java`, `target` | La misma convención, con `build` | Ninguna. Las nombras tú |
+| Librerías | Incluido | Incluido | No incluido. Aquí las descarga Ivy |
+| Si nada ha cambiado | Vuelve a ejecutar los tests | Se salta las tareas cuyas entradas son iguales, tests incluidos | Vuelve a ejecutar los tests |
+| Versión de la herramienta | La que esté instalada | `gradlew`, del proyecto, descarga la correcta | La que esté instalada |
+| Tests unitarios | `mvn package` | `./gradlew build` | `ant package` |
+| Todos los tests | `mvn verify` | `./gradlew build integrationTest` | `ant verify` |
+
+Maven es el más previsible, porque todos sus proyectos se parecen. Gradle es más flexible y suele ser
+más rápido en proyectos grandes, pero su compilación es un programa que alguien tiene que entender. Ant
+aparece sobre todo en proyectos antiguos: es fácil de seguir, pero hay que escribirlo todo a mano.
+
+Un proyecto real usaría solo uno. Los tests de integración necesitan un PostgreSQL en `TEST_DB_URL`,
+`TEST_DB_USER` y `TEST_DB_PASSWORD`; el pipeline lo prepara.
+
+## Alertas
+
+| Alerta | Cuándo | Por qué |
+|---|---|---|
+| `BackupMissing` | Sin copia buena en 24 horas, más 30 minutos de margen | Una copia diaria no termina cada día en el mismo minuto |
+| `BackupTooSmall` | La última pesa menos de la mitad de lo habitual | Ha "funcionado", pero seguramente no tiene casi nada dentro |
+| `BackupMonitorDown` | El servicio lleva 2 minutos sin responder | Con el monitor parado, el silencio parecería una buena noticia |
+
+El tamaño habitual es la **mediana** de hasta 10 copias anteriores. Una copia enorme cambia mucho una
+media y muy poco una mediana.
+
+## Decisiones de diseño
+
+- **Las métricas salen de la base de datos en cada lectura**, así que son correctas después de un reinicio. Si
+  la base de datos no responde, `/metrics` falla y salta `BackupMonitorDown`. Mostrar números antiguos
+  escondería el problema.
+- **Pocas librerías:** el servidor web es el del propio JDK. Las demás son el driver de PostgreSQL, Gson
+  para JSON y el cliente oficial de Prometheus.
+- **El token nunca aparece en una línea de comandos**, donde otros usuarios del servidor podrían verlo.
+- **Un servidor se da de baja** con `scripts/remove-server.sh`, no por HTTP. Si se pudiera por HTTP, un token
+  robado en un servidor permitiría esconder las copias de todos los demás.
+- **Los puertos solo escuchan en 127.0.0.1**, Grafana usa un usuario de base de datos que solo puede leer, y
+  el servicio funciona sin root y con el sistema de archivos en solo lectura.
+
+## Límites
+
+- Las alertas se ven en Prometheus y en Grafana, pero nadie recibe un mensaje. Para eso hace falta
+  Alertmanager.
+- Un servidor que nunca ha informado es desconocido, así que no se puede echar en falta.
+- Todos los servidores comparten un token. Con uno para cada uno se podría anular solo el afectado.
+- El servicio usa HTTP sin cifrar. Fuera de un solo ordenador necesita HTTPS por delante.
+- Jenkins ejecuta él mismo las compilaciones. Uno compartido debería usar agentes separados.
+- Un informe bueno dice que el archivo se ha creado, no que se pueda restaurar. Eso solo lo demuestra una
+  prueba de restauración.

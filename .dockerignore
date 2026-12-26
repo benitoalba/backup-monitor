@@ -1,0 +1,4 @@
+# The image only needs these files. Everything else, including .env, stays out.
+*
+!pom.xml
+!src/main

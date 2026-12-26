@@ -1,0 +1,51 @@
+# Jenkins configured as code (Configuration as Code plugin). The ${...} values come from
+# environment variables, so there are no passwords here.
+jenkins:
+  systemMessage: "backup-monitor: local Jenkins, configured from jenkins/jenkins.yaml"
+  numExecutors: 1
+  securityRealm:
+    local:
+      allowsSignup: false
+      users:
+        - id: "admin"
+          password: "${JENKINS_ADMIN_PASSWORD}"
+  authorizationStrategy:
+    loggedInUsersCanDoAnything:
+      allowAnonymousRead: false
+
+credentials:
+  system:
+    domainCredentials:
+      - credentials:
+          - string:
+              scope: GLOBAL
+              id: "backup-token"
+              description: "Token that the servers use to report their backups"
+              secret: "${BACKUP_TOKEN}"
+          - string:
+              scope: GLOBAL
+              id: "db-password"
+              description: "Password of the service's database"
+              secret: "${DB_PASSWORD}"
+
+unclassified:
+  location:
+    url: "http://localhost:8081/"
+
+jobs:
+  - script: |
+      pipelineJob('backup-monitor') {
+        description('Builds and tests with Maven, Gradle and Ant, and deploys to the local stack.')
+        logRotator { numToKeep(20) }
+        definition {
+          cpsScm {
+            scm {
+              git {
+                remote { url('file:///repo') }
+                branch('*/main')
+              }
+            }
+            scriptPath('Jenkinsfile')
+          }
+        }
+      }

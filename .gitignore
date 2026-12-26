@@ -1,0 +1,11 @@
+# Settings with passwords. Only .env.example goes to Git
+.env
+
+# Build results: Maven, Gradle and Ant
+/target/
+/build/
+/.gradle/
+/ant-build/
+
+# Backups made by the client scripts
+/backups/
