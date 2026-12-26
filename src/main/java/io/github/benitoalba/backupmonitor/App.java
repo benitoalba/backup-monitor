@@ -13,8 +13,8 @@ public final class App {
         setUpLogs(System.getenv("LOG_FILE"));
 
         Settings settings = Settings.from(System.getenv());
-        PostgresBackupStore store =
-                new PostgresBackupStore(settings.dbUrl(), settings.dbUser(), settings.dbPassword());
+        DatabaseBackupStore store =
+                new DatabaseBackupStore(settings.dbUrl(), settings.dbUser(), settings.dbPassword());
         store.createTable();
 
         HttpServer server = new HttpApi(store, settings.token()).start(settings.port());

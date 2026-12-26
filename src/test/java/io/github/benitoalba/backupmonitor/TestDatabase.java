@@ -4,7 +4,7 @@ import java.sql.DriverManager;
 import java.sql.SQLException;
 
 /**
- * The empty PostgreSQL database that the integration tests use. They fail, instead of being
+ * The empty PostgreSQL or Oracle database that the integration tests use. They fail, instead of being
  * skipped, if it isn't configured: a skipped test looks too much like a passed one.
  */
 class TestDatabase {
@@ -13,8 +13,8 @@ class TestDatabase {
     static final String USER = variable("TEST_DB_USER");
     static final String PASSWORD = variable("TEST_DB_PASSWORD");
 
-    static PostgresBackupStore emptyStore() throws SQLException {
-        PostgresBackupStore store = new PostgresBackupStore(URL, USER, PASSWORD);
+    static DatabaseBackupStore emptyStore() throws SQLException {
+        DatabaseBackupStore store = new DatabaseBackupStore(URL, USER, PASSWORD);
         store.createTable();
         execute("DELETE FROM backup_result");
         return store;

@@ -24,6 +24,7 @@ flowchart LR
     prometheus["Prometheus<br/>alert rules"] -->|"reads /metrics"| app
     grafana["Grafana"] --> prometheus
     grafana -->|"read-only user"| db
+    app -->|"log file"| filebeat["Filebeat"] --> elasticsearch["Elasticsearch"]
     jenkins["Jenkins"] -->|"builds, tests, deploys"| app
 ```
 
@@ -35,6 +36,7 @@ flowchart LR
 | `Jenkinsfile`, `jenkins/` | The pipeline, and Jenkins itself configured as code |
 | `prometheus/` | Alert rules and their tests |
 | `grafana/` | Data sources and dashboard, loaded from files |
+| `elasticsearch/` | Filebeat settings and saved searches |
 | `compose.yaml` | The whole stack |
 | `scripts/` | Smoke test, comparison of the three builds and other checks |
 
@@ -62,7 +64,9 @@ docker compose up -d --build --wait
 | Jenkins | http://localhost:8081 | `admin`, `JENKINS_ADMIN_PASSWORD` |
 | Prometheus | http://localhost:9090/alerts | |
 | Grafana | http://localhost:3000 | `admin`, `GRAFANA_ADMIN_PASSWORD` |
+| Elasticsearch | http://localhost:9200 | `elastic`, `ELASTIC_PASSWORD` |
 
+The stack uses about 3 GB of memory, and about 6 GB while the pipeline runs with Oracle.
 On Linux, set `DOCKER_GID` in `.env` too, as explained there. `docker compose down` stops
 everything, and `docker compose down -v` also deletes the data.
 
@@ -110,12 +114,13 @@ Jenkins starts with its user, credentials and job already created from
 [`jenkins/jenkins.yaml`](jenkins/jenkins.yaml). To run the job, press "Build Now" or use
 `scripts/run-pipeline.sh`. It builds what is committed on the `main` branch of your folder:
 
-1. **Test database:** starts a temporary PostgreSQL.
-2. **Build and test:** Maven, Gradle and Ant at the same time, each with its own database. Each
-   one runs 45 unit tests and 13 integration tests.
-3. **Compare builds:** checks that the three produced the same classes with the same libraries.
-4. **Alert rules:** `promtool` tests the alerts with simulated time.
-5. **Docker image, Deploy, Smoke test:** builds the image, replaces the running service and
+1. **Test databases:** starts a temporary PostgreSQL and a temporary Oracle Database Free.
+2. **Build and test:** Maven, Gradle and Ant at the same time, each with its own PostgreSQL
+   database. Each one runs 48 unit tests and 13 integration tests.
+3. **Oracle:** the same 13 integration tests, now against Oracle.
+4. **Compare builds:** checks that the three tools produced the same classes with the same libraries.
+5. **Alert rules:** `promtool` tests the alerts with simulated time.
+6. **Docker image, Deploy, Smoke test:** builds the image, replaces the running service and
    makes a real backup against it.
 
 If a stage fails, the next ones don't run, so broken code is not deployed.
@@ -123,7 +128,7 @@ If a stage fails, the next ones don't run, so broken code is not deployed.
 This Jenkins can control Docker on the computer where it runs, so it must not be open to the
 internet. The public proof is [GitHub Actions](.github/workflows/ci.yml): on every push it starts
 the whole stack on a clean machine, runs this Jenkins job and fails if it isn't green. Then it checks that a
-missing backup really fires its alert.
+missing backup really fires its alert and that the logs reach Elasticsearch.
 
 ## Maven, Gradle and Ant
 
@@ -157,6 +162,31 @@ A real project would use only one. The integration tests need a PostgreSQL in `T
 The usual size is the **median** of up to 10 earlier backups. One huge backup changes an average a
 lot and a median very little.
 
+## Searching the logs
+
+The service writes each log message as a line of JSON, and Filebeat sends the lines to
+Elasticsearch. The metrics say *that* something is wrong; the logs help to find out *why*. For
+example, a server with a wrong token looks like a missing backup in Prometheus, and the reason is in
+the logs.
+
+`scripts/search-logs.sh` runs the saved searches of [`elasticsearch/queries`](elasticsearch/queries):
+
+| Search | What it shows | Language |
+|---|---|---|
+| `failed-backups` | Backups that reported a failure in the last 7 days | Query DSL |
+| `rejected-reports` | Reports that were not accepted, with the reason and the address | Query DSL |
+| `reports-by-server` | Reports, results and total size of each server | Query DSL, aggregations |
+| `slowest-backups` | The 10 good backups that took the longest | ES\|QL |
+| `problems-per-hour` | Warnings and errors, grouped by hour | ES\|QL |
+
+## PostgreSQL and Oracle
+
+The service uses PostgreSQL. The integration tests also run on Oracle Database Free, to check that
+the SQL works on both. Only the creation of the table is different: Oracle uses `NUMBER(19)` and
+`VARCHAR2` where PostgreSQL uses `BIGINT` and `VARCHAR`. The main query, with a window function and a median,
+is the same file. Oracle's image and driver have [their own licence](https://www.oracle.com/downloads/licenses/oracle-free-license.html),
+and the driver is not part of the deployed service.
+
 ## Design decisions
 
 - **The metrics come from the database at every read**, so they are right after a restart. If the
@@ -168,7 +198,7 @@ lot and a median very little.
 - **Retiring a server** is done with `scripts/remove-server.sh`, not over HTTP. With an HTTP
   endpoint, a token stolen from one server could hide the backups of all the others.
 - **Ports only listen on 127.0.0.1**, Grafana uses a database user that can only read, and the service
-  runs without root on a read-only file system.
+  runs without root on a read-only file system, except for the folder of its logs.
 
 ## Limits
 
@@ -177,6 +207,8 @@ lot and a median very little.
 - All the servers share one token. One for each would make it possible to revoke only one.
 - The service speaks plain HTTP. Outside one computer it needs HTTPS in front of it.
 - Jenkins runs the builds itself. A shared one should use separate agents.
+- Filebeat signs in to Elasticsearch as its administrator, and old logs are never deleted. A real system
+  needs a user with fewer permissions and a limit on how long the logs are kept.
 - A good report says that the file was created, not that it can be restored. Only a restore test
   proves that.
 
@@ -205,6 +237,7 @@ flowchart LR
     prometheus["Prometheus<br/>reglas de alerta"] -->|"lee /metrics"| app
     grafana["Grafana"] --> prometheus
     grafana -->|"usuario de solo lectura"| db
+    app -->|"archivo de log"| filebeat["Filebeat"] --> elasticsearch["Elasticsearch"]
     jenkins["Jenkins"] -->|"compila, prueba, despliega"| app
 ```
 
@@ -216,6 +249,7 @@ flowchart LR
 | `Jenkinsfile`, `jenkins/` | El pipeline, y el propio Jenkins configurado como código |
 | `prometheus/` | Reglas de alerta y sus tests |
 | `grafana/` | Orígenes de datos y panel, cargados desde archivos |
+| `elasticsearch/` | Configuración de Filebeat y búsquedas guardadas |
 | `compose.yaml` | Todo el entorno |
 | `scripts/` | Prueba de humo, comparación de las tres compilaciones y otras comprobaciones |
 
@@ -243,7 +277,9 @@ docker compose up -d --build --wait
 | Jenkins | http://localhost:8081 | `admin`, `JENKINS_ADMIN_PASSWORD` |
 | Prometheus | http://localhost:9090/alerts | |
 | Grafana | http://localhost:3000 | `admin`, `GRAFANA_ADMIN_PASSWORD` |
+| Elasticsearch | http://localhost:9200 | `elastic`, `ELASTIC_PASSWORD` |
 
+El entorno usa unos 3 GB de memoria, y unos 6 GB mientras se ejecuta el pipeline con Oracle.
 En Linux, rellena también `DOCKER_GID` en `.env`, como se explica allí. `docker compose down` lo para
 todo, y `docker compose down -v` borra además los datos.
 
@@ -289,12 +325,14 @@ Jenkins arranca con su usuario, sus credenciales y su tarea ya creados a partir 
 [`jenkins/jenkins.yaml`](jenkins/jenkins.yaml). Para ejecutar la tarea, pulsa "Build Now" o usa
 `scripts/run-pipeline.sh`. Compila lo que esté confirmado en la rama `main` de tu carpeta:
 
-1. **Test database:** arranca un PostgreSQL temporal.
-2. **Build and test:** Maven, Gradle y Ant a la vez, cada uno con su base de datos. Cada uno ejecuta
-   45 tests unitarios y 13 de integración.
-3. **Compare builds:** comprueba que los tres han producido las mismas clases con las mismas librerías.
-4. **Alert rules:** `promtool` prueba las alertas con tiempo simulado.
-5. **Docker image, Deploy, Smoke test:** crea la imagen, sustituye el servicio en marcha y hace una copia
+1. **Test databases:** arranca un PostgreSQL y un Oracle Database Free temporales.
+2. **Build and test:** Maven, Gradle y Ant a la vez, cada uno con su base de datos PostgreSQL. Cada uno
+   ejecuta 48 tests unitarios y 13 de integración.
+3. **Oracle:** los mismos 13 tests de integración, ahora contra Oracle.
+4. **Compare builds:** comprueba que las tres herramientas han producido las mismas clases con las mismas
+   librerías.
+5. **Alert rules:** `promtool` prueba las alertas con tiempo simulado.
+6. **Docker image, Deploy, Smoke test:** crea la imagen, sustituye el servicio en marcha y hace una copia
    real contra él.
 
 Si una etapa falla, las siguientes no se ejecutan, así que el código roto no se despliega.
@@ -302,7 +340,7 @@ Si una etapa falla, las siguientes no se ejecutan, así que el código roto no s
 Este Jenkins puede controlar el Docker del ordenador donde funciona, así que no debe estar abierto a
 internet. La prueba pública es [GitHub Actions](.github/workflows/ci.yml): en cada push arranca todo el entorno
 en una máquina limpia, ejecuta esta tarea de Jenkins y falla si no termina en verde. Después comprueba
-que una copia que falta hace saltar su alerta de verdad.
+que una copia que falta hace saltar su alerta de verdad y que los logs llegan a Elasticsearch.
 
 ## Maven, Gradle y Ant
 
@@ -336,6 +374,31 @@ Un proyecto real usaría solo uno. Los tests de integración necesitan un Postgr
 El tamaño habitual es la **mediana** de hasta 10 copias anteriores. Una copia enorme cambia mucho una
 media y muy poco una mediana.
 
+## Buscar en los logs
+
+El servicio escribe cada mensaje de log como una línea de JSON, y Filebeat envía las líneas a
+Elasticsearch. Las métricas dicen *que* algo va mal; los logs ayudan a saber *por qué*. Por ejemplo, un
+servidor con un token equivocado parece una copia que falta en Prometheus, y el motivo está en los logs.
+
+`scripts/search-logs.sh` ejecuta las búsquedas guardadas de [`elasticsearch/queries`](elasticsearch/queries):
+
+| Búsqueda | Qué muestra | Lenguaje |
+|---|---|---|
+| `failed-backups` | Copias que han informado de un fallo en los últimos 7 días | Query DSL |
+| `rejected-reports` | Informes que no se han aceptado, con el motivo y la dirección | Query DSL |
+| `reports-by-server` | Informes, resultados y tamaño total de cada servidor | Query DSL, agregaciones |
+| `slowest-backups` | Las 10 copias buenas que más han tardado | ES\|QL |
+| `problems-per-hour` | Avisos y errores, agrupados por hora | ES\|QL |
+
+## PostgreSQL y Oracle
+
+El servicio usa PostgreSQL. Los tests de integración se ejecutan también en Oracle Database Free, para
+comprobar que el SQL funciona en los dos. Solo cambia la creación de la tabla: Oracle usa `NUMBER(19)` y
+`VARCHAR2` donde PostgreSQL usa `BIGINT` y `VARCHAR`. La consulta principal, con una función de ventana y una
+mediana, es el mismo archivo. La imagen y el driver de Oracle tienen
+[su propia licencia](https://www.oracle.com/downloads/licenses/oracle-free-license.html), y el driver no forma
+parte del servicio desplegado.
+
 ## Decisiones de diseño
 
 - **Las métricas salen de la base de datos en cada lectura**, así que son correctas después de un reinicio. Si
@@ -347,7 +410,7 @@ media y muy poco una mediana.
 - **Un servidor se da de baja** con `scripts/remove-server.sh`, no por HTTP. Si se pudiera por HTTP, un token
   robado en un servidor permitiría esconder las copias de todos los demás.
 - **Los puertos solo escuchan en 127.0.0.1**, Grafana usa un usuario de base de datos que solo puede leer, y
-  el servicio funciona sin root y con el sistema de archivos en solo lectura.
+  el servicio funciona sin root y con el sistema de archivos en solo lectura, salvo la carpeta de sus logs.
 
 ## Límites
 
@@ -357,5 +420,7 @@ media y muy poco una mediana.
 - Todos los servidores comparten un token. Con uno para cada uno se podría anular solo el afectado.
 - El servicio usa HTTP sin cifrar. Fuera de un solo ordenador necesita HTTPS por delante.
 - Jenkins ejecuta él mismo las compilaciones. Uno compartido debería usar agentes separados.
+- Filebeat entra en Elasticsearch como administrador, y los logs antiguos no se borran nunca. Un sistema real
+  necesita un usuario con menos permisos y un límite de tiempo para guardar los logs.
 - Un informe bueno dice que el archivo se ha creado, no que se pueda restaurar. Eso solo lo demuestra una
   prueba de restauración.

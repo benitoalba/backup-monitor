@@ -16,10 +16,11 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Keeps the results in PostgreSQL. It opens a connection for each operation: with a few reports a
+ * Keeps the results in PostgreSQL, which the service uses, or in Oracle. Only the creation of the
+ * table is different: the other statements are the same in both. It opens a connection for each operation: with a few reports a
  * day and a read every 15 seconds, a connection pool would add a dependency and gain nothing.
  */
-public final class PostgresBackupStore implements BackupStore {
+public final class DatabaseBackupStore implements BackupStore {
 
     /** With fewer earlier backups than this, there is no "usual" size to compare with. */
     static final int MIN_EARLIER_BACKUPS = 3;
@@ -33,7 +34,7 @@ public final class PostgresBackupStore implements BackupStore {
     private final String user;
     private final String password;
 
-    public PostgresBackupStore(String url, String user, String password) {
+    public DatabaseBackupStore(String url, String user, String password) {
         this.url = url;
         this.user = user;
         this.password = password;
@@ -42,9 +43,15 @@ public final class PostgresBackupStore implements BackupStore {
 
     /** Safe to run at every start: it only creates what doesn't exist. */
     public void createTable() throws SQLException {
+        String schema = url.startsWith("jdbc:oracle:") ? "/schema-oracle.sql" : "/schema-postgresql.sql";
         try (Connection connection = connect();
                 Statement statement = connection.createStatement()) {
-            statement.execute(resource("/schema.sql"));
+            // One by one, because Oracle doesn't accept several statements together.
+            for (String sql : resource(schema).split(";")) {
+                if (!sql.isBlank()) {
+                    statement.execute(sql);
+                }
+            }
         }
     }
 
@@ -102,7 +109,7 @@ public final class PostgresBackupStore implements BackupStore {
     }
 
     private static String resource(String name) {
-        try (InputStream file = PostgresBackupStore.class.getResourceAsStream(name)) {
+        try (InputStream file = DatabaseBackupStore.class.getResourceAsStream(name)) {
             return new String(file.readAllBytes(), StandardCharsets.UTF_8);
         } catch (IOException e) {
             throw new UncheckedIOException(e);

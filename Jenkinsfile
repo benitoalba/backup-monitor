@@ -9,14 +9,20 @@ pipeline {
 
     environment {
         TEST_DB = "backup-monitor-test-db-${BUILD_NUMBER}"
-        // This database only exists while the tests run, so its password isn't a secret.
+        ORACLE_DB = "backup-monitor-test-oracle-${BUILD_NUMBER}"
+        // These databases only exist while the tests run, so their password isn't a secret.
         TEST_DB_USER = 'postgres'
         TEST_DB_PASSWORD = 'test'
     }
 
     stages {
-        stage('Test database') {
+        stage('Test databases') {
             steps {
+                // Oracle takes longer to start. It gets ready while the three builds run.
+                sh '''
+                    docker run --detach --rm --name "$ORACLE_DB" --network backup-monitor_default \
+                        container-registry.oracle.com/database/free:23.26.4.0-lite
+                '''
                 sh '''
                     docker run --detach --rm --name "$TEST_DB" --network backup-monitor_default \
                         --env POSTGRES_PASSWORD="$TEST_DB_PASSWORD" postgres:18.7-alpine
@@ -61,6 +67,26 @@ pipeline {
                             junit 'ant-build/test-reports/*.xml, ant-build/integration-test-reports/*.xml'
                         }
                     }
+                }
+            }
+        }
+
+        // The same integration tests, already compiled by Maven, against Oracle.
+        stage('Oracle') {
+            environment {
+                TEST_DB_URL = "jdbc:oracle:thin:@//${ORACLE_DB}:1521/FREEPDB1"
+                TEST_DB_USER = 'backups'
+            }
+            steps {
+                sh '''
+                    timeout 240 sh -c 'until [ "$(docker inspect --format "{{.State.Health.Status}}" "$ORACLE_DB")" = healthy ]; do sleep 2; done'
+                    docker exec --interactive "$ORACLE_DB" sqlplus -S -L / as sysdba < scripts/create-oracle-user.sql
+                    mvn -B -ntp failsafe:integration-test failsafe:verify
+                '''
+            }
+            post {
+                always {
+                    junit 'target/failsafe-reports/TEST-*.xml'
                 }
             }
         }
@@ -112,7 +138,7 @@ pipeline {
 
     post {
         always {
-            sh 'docker rm --force --volumes "$TEST_DB" || true'
+            sh 'docker rm --force --volumes "$TEST_DB" "$ORACLE_DB" || true'
         }
         success {
             archiveArtifacts artifacts: 'target/backup-monitor.jar, target/lib/*.jar', fingerprint: true

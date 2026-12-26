@@ -12,10 +12,10 @@ import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-/** Checks the SQL against a real PostgreSQL. */
-class PostgresBackupStoreIT {
+/** Checks the SQL against a real database: PostgreSQL, and also Oracle in one stage of the pipeline. */
+class DatabaseBackupStoreIT {
 
-    private PostgresBackupStore store;
+    private DatabaseBackupStore store;
 
     @BeforeEach
     void emptyDatabase() throws Exception {
