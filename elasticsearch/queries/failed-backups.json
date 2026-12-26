@@ -1,0 +1,13 @@
+{
+  "size": 20,
+  "sort": [{ "@timestamp": "desc" }],
+  "_source": ["@timestamp", "backup.server", "backup.job", "backup.duration_seconds"],
+  "query": {
+    "bool": {
+      "filter": [
+        { "term": { "backup.status": "failed" } },
+        { "range": { "@timestamp": { "gte": "now-7d" } } }
+      ]
+    }
+  }
+}

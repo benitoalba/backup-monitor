@@ -42,7 +42,7 @@ jobs:
           # Jenkins builds the "main" branch, so main must be the commit to test.
           git checkout -B main
           {
-            for name in DB_PASSWORD GRAFANA_DB_PASSWORD BACKUP_TOKEN GRAFANA_ADMIN_PASSWORD JENKINS_ADMIN_PASSWORD; do
+            for name in DB_PASSWORD GRAFANA_DB_PASSWORD BACKUP_TOKEN GRAFANA_ADMIN_PASSWORD JENKINS_ADMIN_PASSWORD ELASTIC_PASSWORD; do
               echo "$name=$(openssl rand -hex 16)"
             done
             echo "DOCKER_GID=$(stat -c %g /var/run/docker.sock)"
@@ -56,6 +56,9 @@ jobs:
 
       - name: A missing backup and a tiny one trigger their alerts
         run: scripts/check-alerts.sh
+
+      - name: The logs can be searched in Elasticsearch
+        run: scripts/check-logs.sh
 
       - name: The PowerShell client works too
         shell: pwsh

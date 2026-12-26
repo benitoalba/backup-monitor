@@ -1,0 +1,5 @@
+FROM logs-backup_monitor-default
+| WHERE backup.status == "success" AND @timestamp > NOW() - 7 days
+| SORT backup.duration_seconds DESC
+| LIMIT 10
+| KEEP @timestamp, backup.server, backup.job, backup.duration_seconds, backup.size_bytes

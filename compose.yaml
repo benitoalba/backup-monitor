@@ -12,13 +12,16 @@ services:
       DB_USER: backup_monitor
       DB_PASSWORD: ${DB_PASSWORD:?Copy .env.example to .env first}
       BACKUP_TOKEN: ${BACKUP_TOKEN:?Copy .env.example to .env first}
+      LOG_FILE: /logs/app.%g.log # %g is the number of the file: 0 is the newest
+    volumes:
+      - logs:/logs
     ports:
       - "127.0.0.1:8080:8080"
     depends_on:
       db:
         condition: service_healthy
     restart: unless-stopped
-    # The service writes no files and needs no special permissions.
+    # The service only writes its logs and needs no special permissions.
     read_only: true
     tmpfs:
       - /tmp
@@ -83,6 +86,48 @@ services:
       retries: 12
     restart: unless-stopped
 
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.6.0
+    environment:
+      discovery.type: single-node
+      ELASTIC_PASSWORD: ${ELASTIC_PASSWORD:?Copy .env.example to .env first}
+      # HTTPS is on by default. Here everything stays inside this computer.
+      xpack.security.http.ssl.enabled: "false"
+      xpack.ml.enabled: "false"
+      ES_JAVA_OPTS: -Xms512m -Xmx512m
+    volumes:
+      - elasticsearch-data:/usr/share/elasticsearch/data
+    ports:
+      - "127.0.0.1:9200:9200"
+    healthcheck:
+      # $$ is a normal $ for Compose: the variable is read inside the container.
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null -u \"elastic:$$ELASTIC_PASSWORD\" http://127.0.0.1:9200/_cluster/health"]
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      retries: 12
+    restart: unless-stopped
+
+  filebeat:
+    image: docker.elastic.co/beats/filebeat:9.6.0
+    # Files shared from Windows look writable by everyone, and Filebeat would refuse them.
+    command: ["filebeat", "-e", "--strict.perms=false"]
+    environment:
+      ELASTIC_PASSWORD: ${ELASTIC_PASSWORD:?Copy .env.example to .env first}
+    volumes:
+      - ./elasticsearch/filebeat.yml:/usr/share/filebeat/filebeat.yml:ro
+      - logs:/logs:ro
+      - filebeat-data:/usr/share/filebeat/data
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "filebeat", "test", "output", "--strict.perms=false"]
+      interval: 15s
+      timeout: 10s
+      retries: 8
+    restart: unless-stopped
+
   jenkins:
     build: ./jenkins
     image: backup-monitor-jenkins:local
@@ -115,3 +160,6 @@ volumes:
   prometheus-data:
   grafana-data:
   jenkins-data:
+  logs:
+  elasticsearch-data:
+  filebeat-data:

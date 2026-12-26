@@ -1,0 +1,14 @@
+{
+  "size": 0,
+  "query": { "exists": { "field": "backup.server" } },
+  "aggs": {
+    "servers": {
+      "terms": { "field": "backup.server", "size": 50 },
+      "aggs": {
+        "statuses": { "terms": { "field": "backup.status" } },
+        "total_bytes": { "sum": { "field": "backup.size_bytes" } },
+        "last_report": { "max": { "field": "@timestamp" } }
+      }
+    }
+  }
+}

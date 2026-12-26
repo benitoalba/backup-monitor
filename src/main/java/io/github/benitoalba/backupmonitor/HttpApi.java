@@ -59,7 +59,7 @@ public final class HttpApi {
         }
         if (!isAuthorized(exchange)) {
             metrics.countReport("unauthorized");
-            LOG.warning("Report rejected: missing or wrong token");
+            logRejection(exchange, "missing or wrong token");
             exchange.getResponseHeaders().set("WWW-Authenticate", "Bearer");
             reply(exchange, 401, Map.of("errors", List.of("missing or wrong token")));
             return;
@@ -94,9 +94,12 @@ public final class HttpApi {
             return;
         }
         metrics.countReport("stored");
-        LOG.info("Backup stored: server=" + result.server() + " job=" + result.job()
-                + " status=" + result.status() + " sizeBytes=" + result.sizeBytes()
-                + " durationSeconds=" + result.durationSeconds());
+        LOG.log(Level.INFO, "Report stored", Map.of(
+                "backup.server", result.server(),
+                "backup.job", result.job(),
+                "backup.status", result.status(),
+                "backup.size_bytes", result.sizeBytes(),
+                "backup.duration_seconds", result.durationSeconds()));
         reply(exchange, 201, Map.of("result", "stored"));
     }
 
@@ -119,8 +122,14 @@ public final class HttpApi {
 
     private void reject(HttpExchange exchange, int status, List<String> problems) throws IOException {
         metrics.countReport("invalid");
-        LOG.warning("Report rejected: " + problems);
+        logRejection(exchange, String.join("; ", problems));
         reply(exchange, status, Map.of("errors", problems));
+    }
+
+    private static void logRejection(HttpExchange exchange, String reason) {
+        LOG.log(Level.WARNING, "Report rejected", Map.of(
+                "event.reason", reason,
+                "client.ip", exchange.getRemoteAddress().getAddress().getHostAddress()));
     }
 
     private static void reply(HttpExchange exchange, int status, Object body) throws IOException {

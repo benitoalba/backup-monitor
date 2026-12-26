@@ -86,6 +86,7 @@ pipeline {
                 // Compose checks every variable in the file, but this job only touches "app".
                 GRAFANA_DB_PASSWORD = 'not-used-here'
                 GRAFANA_ADMIN_PASSWORD = 'not-used-here'
+                ELASTIC_PASSWORD = 'not-used-here'
                 JENKINS_ADMIN_PASSWORD = 'not-used-here'
             }
             stages {

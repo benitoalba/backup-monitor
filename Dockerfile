@@ -11,6 +11,8 @@ FROM eclipse-temurin:25.0.5.1_2-jre-alpine-3.24
 WORKDIR /app
 COPY --from=build /build/target/lib lib
 COPY --from=build /build/target/backup-monitor.jar .
+# The only folder where the service writes: its log files, which Filebeat reads.
+RUN mkdir /logs && chown 10001 /logs
 USER 10001
 EXPOSE 8080
 HEALTHCHECK --interval=10s --timeout=5s --start-period=20s --retries=3 \

@@ -1,0 +1,11 @@
+{
+  "size": 20,
+  "sort": [{ "@timestamp": "desc" }],
+  "_source": ["@timestamp", "client.ip", "event.reason"],
+  "query": {
+    "bool": {
+      "must": [{ "match_phrase": { "message": "Report rejected" } }],
+      "filter": [{ "range": { "@timestamp": { "gte": "now-7d" } } }]
+    }
+  }
+}

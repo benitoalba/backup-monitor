@@ -1,0 +1,4 @@
+FROM logs-backup_monitor-default
+| WHERE log.level != "INFO" AND @timestamp > NOW() - 7 days
+| STATS messages = COUNT(*) BY hour = DATE_TRUNC(1 hour, @timestamp), log.level, message
+| SORT hour DESC
