@@ -1,0 +1,6 @@
+---
+- name: Prepare the servers that send their backups
+  hosts: backup_clients
+  become: true
+  roles:
+    - backup_client

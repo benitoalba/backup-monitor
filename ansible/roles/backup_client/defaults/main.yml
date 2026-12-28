@@ -1,0 +1,15 @@
+---
+# These three have no useful default, so the inventory has to set them.
+backup_client_url: "" # address of backup-monitor, as the server sees it
+backup_client_token: "" # the BACKUP_TOKEN of backup-monitor
+backup_client_source: "" # folder to back up. backup_client_user must be able to read it
+
+backup_client_destination: /var/backups/backup-client
+backup_client_job: files # name of the backup in backup-monitor
+# Not "backup": Debian already has a user with that name.
+backup_client_user: backup-client
+
+# When to do it, in the format of systemd (man systemd.time)
+backup_client_schedule: "*-*-* 02:30:00"
+# Each server adds its own fixed delay, up to this one, so that they don't all report at once.
+backup_client_max_delay: 10min

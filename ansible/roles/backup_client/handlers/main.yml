@@ -1,0 +1,15 @@
+---
+# Handlers run at the end, only if a task that names them changed something, and in this order.
+- name: Restart the timer
+  ansible.builtin.systemd_service:
+    name: backup-client.timer
+    state: restarted
+    daemon_reload: true
+
+# backup-monitor can only miss a server that it knows, so each server reports once at the start. It
+# is also a test: if the address or the token is wrong, the playbook fails here and not at night.
+- name: Make a backup now
+  ansible.builtin.systemd_service:
+    name: backup-client.service
+    state: started
+    daemon_reload: true

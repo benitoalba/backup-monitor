@@ -1,0 +1,17 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Backup of {{ backup_client_source }}, reported to backup-monitor
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User={{ backup_client_user }}
+EnvironmentFile=/etc/backup-client.env
+ExecStart=/usr/local/bin/backup.sh "{{ backup_client_source }}" "{{ backup_client_destination }}" "{{ backup_client_job }}"
+# Apart from its own temporary files, the script can only write in the folder of the backups.
+ProtectSystem=strict
+ReadWritePaths="{{ backup_client_destination }}"
+ProtectHome=read-only
+PrivateTmp=true
+NoNewPrivileges=true

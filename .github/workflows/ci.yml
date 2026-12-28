@@ -69,3 +69,33 @@ jobs:
       - name: Show the logs if something failed
         if: failure()
         run: docker compose logs --no-color --tail 200
+
+  ansible:
+    name: Test the Ansible role
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Prepare the settings
+        run: |
+          for name in DB_PASSWORD GRAFANA_DB_PASSWORD BACKUP_TOKEN GRAFANA_ADMIN_PASSWORD JENKINS_ADMIN_PASSWORD ELASTIC_PASSWORD; do
+            echo "$name=$(openssl rand -hex 16)"
+          done > .env
+
+      - name: Check the style with ansible-lint
+        run: docker compose --env-file .env -f ansible/test/compose.yaml run --rm --no-deps control ansible-lint
+
+      - name: Prepare three new servers, twice, and check their backups
+        run: scripts/check-ansible.sh
+
+      - name: Show the logs if something failed
+        if: failure()
+        run: |
+          for server in debian-01 ubuntu-01 alma-01; do
+            echo "== $server"
+            docker compose --env-file .env -f ansible/test/compose.yaml exec -T "$server" journalctl --no-pager --lines 100 || true
+          done
+          docker compose --env-file .env -f ansible/test/compose.yaml logs --no-color --tail 100

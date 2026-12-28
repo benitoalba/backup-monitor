@@ -1,0 +1,4 @@
+# The test servers are new every time, so their identity is accepted on the first visit. With
+# real servers, compare it with the one that the server's own console shows.
+Host debian-01 ubuntu-01 alma-01
+    StrictHostKeyChecking accept-new

@@ -1,0 +1,16 @@
+# {{ ansible_managed }}
+[Unit]
+Description=When to run backup-client.service
+
+[Timer]
+OnCalendar={{ backup_client_schedule }}
+RandomizedDelaySec={{ backup_client_max_delay }}
+# The same delay every day. backup-monitor waits 24 hours and 30 minutes for the next backup.
+FixedRandomDelay=true
+# Without this, systemd can add up to one more minute.
+AccuracySec=1s
+# If the server was off at that time, do it when it starts.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

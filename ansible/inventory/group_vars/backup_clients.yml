@@ -1,0 +1,5 @@
+---
+backup_client_url: http://app:8080
+# The token is not in Git: it comes from the environment of the control node.
+backup_client_token: "{{ lookup('ansible.builtin.env', 'BACKUP_TOKEN') }}"
+backup_client_source: /srv/data

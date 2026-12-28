@@ -1,0 +1,5 @@
+---
+profile: production # the strictest one
+offline: true # the role only uses modules that come with Ansible
+exclude_paths:
+  - test/ # Docker files, not Ansible

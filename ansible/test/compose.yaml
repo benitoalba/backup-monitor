@@ -1,0 +1,87 @@
+# Three Linux servers and an Ansible control node to test the role, with their own copy of
+# backup-monitor. It has another project name and opens no ports, so it doesn't touch the main stack:
+#   docker compose --env-file .env -f ansible/test/compose.yaml up -d --build --wait
+name: backup-monitor-ansible
+
+x-server: &server
+  # systemd needs these folders in memory and permission to manage its own processes. SYS_ADMIN
+  # lets it apply the file protections of the backup service. None of them needs "privileged".
+  tmpfs:
+    - /run
+    - /run/lock
+    - /tmp
+  cap_add:
+    - SYS_ADMIN
+  security_opt:
+    - writable-cgroups=true # Docker 28 or newer
+    - apparmor=unconfined # on Ubuntu, AppArmor would block those file protections
+  volumes:
+    - public-key:/etc/ssh/authorized_keys.d:ro
+    - ../../clients/sample-data:/srv/data:ro
+  depends_on:
+    control:
+      condition: service_healthy
+  healthcheck:
+    test: ["CMD", "bash", "-c", "systemctl is-active --quiet multi-user.target && : < /dev/tcp/127.0.0.1/22"]
+    interval: 2s
+    timeout: 5s
+    retries: 30
+
+services:
+  control:
+    build: ./control
+    init: true
+    environment:
+      BACKUP_TOKEN: ${BACKUP_TOKEN:?Copy .env.example to .env first}
+    volumes:
+      - public-key:/public-key
+      - ..:/work/ansible:ro
+      - ../../clients/bash:/work/clients/bash:ro
+    healthcheck:
+      test: ["CMD", "test", "-s", "/public-key/ansible"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+
+  debian-01:
+    <<: *server
+    hostname: debian-01
+    build:
+      context: ./server
+      dockerfile: debian.Dockerfile
+
+  ubuntu-01:
+    <<: *server
+    hostname: ubuntu-01
+    build:
+      context: ./server
+      dockerfile: debian.Dockerfile
+      args:
+        IMAGE: ubuntu:26.04
+
+  alma-01:
+    <<: *server
+    hostname: alma-01
+    build:
+      context: ./server
+      dockerfile: almalinux.Dockerfile
+
+  # The same service and database as in the main stack
+  app:
+    extends:
+      file: ../../compose.yaml
+      service: app
+    image: backup-monitor:ansible-test
+    ports: !reset []
+    restart: "no"
+
+  db:
+    extends:
+      file: ../../compose.yaml
+      service: db
+    restart: "no"
+
+volumes:
+  public-key:
+  db-data:
+  logs:

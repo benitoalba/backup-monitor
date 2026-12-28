@@ -34,6 +34,7 @@ flowchart LR
 | `src/` | The Java service and its tests |
 | `pom.xml`, `build.gradle.kts`, `build.xml` + `ivy.xml` | The same code built with Maven, Gradle and Ant |
 | `clients/` | The Bash and PowerShell scripts that make a backup and report it |
+| `ansible/` | Prepares Linux servers to send their backups, and three servers to test it |
 | `Jenkinsfile`, `jenkins/` | The pipeline, and Jenkins itself configured as code |
 | `prometheus/` | Alert rules and their tests |
 | `alertmanager/` | Who gets an email, and how often |
@@ -112,6 +113,46 @@ Both scripts send this to `POST /api/backups`, with the token in the `Authorizat
   "checksum": "SHA-256 of the file"
 }
 ```
+
+## Preparing Linux servers with Ansible
+
+The script has to be installed and scheduled on every server. The playbook in [`ansible/`](ansible) does
+it on all of them at once. On each server it:
+
+1. installs `backup.sh` and the packages that it needs;
+2. creates a system user for the backups, which can't sign in;
+3. stores the address of the service and the token in a file that only that user and root can read;
+4. schedules a daily backup with a systemd timer;
+5. makes the first backup. backup-monitor can't miss a server that it doesn't know, and a wrong address or
+   token is seen now and not at night.
+
+To try it you need Docker 28 or newer and the `.env` file. Three containers act as servers (Debian 13, Ubuntu 26.04 and
+AlmaLinux 10, with systemd and SSH). A fourth one has Ansible, so it isn't installed on your computer.
+They use their own copy of the service, so the main stack doesn't need to be running:
+
+```
+docker compose --env-file .env -f ansible/test/compose.yaml up -d --build --wait
+docker compose --env-file .env -f ansible/test/compose.yaml exec control ansible-playbook playbook.yml
+```
+
+Run the second command again: every server says `changed=0`, because everything is already as it should be.
+
+`scripts/check-ansible.sh` tests it from zero in about a minute. It checks that the second run changes nothing, that the
+backup of each server is in the database with the same SHA-256 as its file, that other users can't
+read the token, and that the timer starts backups by itself. GitHub Actions runs it on every push,
+after `ansible-lint`.
+
+To use other servers, change [`hosts.yml`](ansible/inventory/hosts.yml) and
+[`backup_clients.yml`](ansible/inventory/group_vars/backup_clients.yml). All the settings are in
+[`defaults/main.yml`](ansible/roles/backup_client/defaults/main.yml).
+
+Its limits:
+
+- It has only been tested in containers. They share the kernel of the computer, so SELinux and firewalls are not tested.
+- The backup runs without root, so it can only save folders that its user can read.
+- The copies stay on the same server, and nothing deletes the old ones.
+- The token comes from an environment variable. A team should keep it encrypted, for example with Ansible Vault.
+- Windows servers still have to be prepared by hand.
 
 ## The Jenkins pipeline
 
@@ -266,6 +307,7 @@ flowchart LR
 | `src/` | El servicio en Java y sus tests |
 | `pom.xml`, `build.gradle.kts`, `build.xml` + `ivy.xml` | El mismo código compilado con Maven, Gradle y Ant |
 | `clients/` | Los scripts de Bash y PowerShell que hacen una copia e informan |
+| `ansible/` | Prepara servidores Linux para que envíen sus copias, y tres servidores para probarlo |
 | `Jenkinsfile`, `jenkins/` | El pipeline, y el propio Jenkins configurado como código |
 | `prometheus/` | Reglas de alerta y sus tests |
 | `alertmanager/` | Quién recibe un correo, y cada cuánto |
@@ -342,6 +384,46 @@ Los dos scripts envían esto a `POST /api/backups`, con el token en la cabecera 
   "checksum": "SHA-256 del archivo"
 }
 ```
+
+## Preparar servidores Linux con Ansible
+
+El script hay que instalarlo y programarlo en cada servidor. El playbook de [`ansible/`](ansible) lo hace
+en todos a la vez. En cada servidor:
+
+1. instala `backup.sh` y los paquetes que necesita;
+2. crea un usuario de sistema para las copias, que no puede iniciar sesión;
+3. guarda la dirección del servicio y el token en un archivo que solo pueden leer ese usuario y root;
+4. programa una copia diaria con un timer de systemd;
+5. hace la primera copia. backup-monitor no puede echar en falta un servidor que no conoce, y así una dirección o un
+   token equivocados se ven ahora y no de noche.
+
+Para probarlo hacen falta Docker 28 o posterior y el archivo `.env`. Tres contenedores hacen de servidores (Debian 13,
+Ubuntu 26.04 y AlmaLinux 10, con systemd y SSH). Un cuarto tiene Ansible, así que no se instala en tu ordenador.
+Usan su propia copia del servicio, así que el entorno principal no tiene que estar en marcha:
+
+```
+docker compose --env-file .env -f ansible/test/compose.yaml up -d --build --wait
+docker compose --env-file .env -f ansible/test/compose.yaml exec control ansible-playbook playbook.yml
+```
+
+Repite el segundo comando: todos los servidores dicen `changed=0`, porque ya está todo como debe estar.
+
+`scripts/check-ansible.sh` lo prueba desde cero en un minuto, más o menos. Comprueba que la segunda ejecución no cambia
+nada, que la copia de cada servidor está en la base de datos con el mismo SHA-256 que su archivo, que otros usuarios no
+pueden leer el token y que el timer inicia copias por sí solo. GitHub Actions lo ejecuta en cada push,
+después de `ansible-lint`.
+
+Para usar otros servidores, cambia [`hosts.yml`](ansible/inventory/hosts.yml) y
+[`backup_clients.yml`](ansible/inventory/group_vars/backup_clients.yml). Todos los ajustes están en
+[`defaults/main.yml`](ansible/roles/backup_client/defaults/main.yml).
+
+Sus límites:
+
+- Solo se ha probado en contenedores. Comparten el kernel del ordenador, así que SELinux y los cortafuegos no están probados.
+- La copia se hace sin root, así que solo puede guardar carpetas que su usuario pueda leer.
+- Las copias se quedan en el mismo servidor, y nada borra las antiguas.
+- El token viene de una variable de entorno. Un equipo debería guardarlo cifrado, por ejemplo con Ansible Vault.
+- Los servidores Windows se siguen preparando a mano.
 
 ## El pipeline de Jenkins
 

@@ -1,0 +1,92 @@
+---
+- name: Check the settings
+  ansible.builtin.assert:
+    that:
+      - backup_client_url is match('https?://.*[^/]$')
+      - backup_client_source is match('/')
+      # The characters that a bearer token can have (RFC 6750), and at least 16, as the service asks
+      - backup_client_token is match('[A-Za-z0-9._~+/=-]{16,}$')
+    fail_msg: >-
+      Set backup_client_url (without a final /), backup_client_source and backup_client_token
+      (here, BACKUP_TOKEN in the control node)
+    quiet: true
+
+- name: Install what the script needs
+  ansible.builtin.package:
+    name:
+      - curl
+      - gzip
+      - tar
+    state: present
+    update_cache: true
+
+- name: Create the user that makes the backups
+  ansible.builtin.user:
+    name: "{{ backup_client_user }}"
+    system: true
+    create_home: false
+    home: /nonexistent
+    shell: /usr/sbin/nologin
+
+- name: Create the folder for the backups
+  ansible.builtin.file:
+    path: "{{ backup_client_destination }}"
+    state: directory
+    owner: "{{ backup_client_user }}"
+    group: "{{ backup_client_user }}"
+    mode: "0700"
+
+- name: Install the backup script
+  ansible.builtin.copy:
+    src: "{{ role_path }}/../../../clients/bash/backup.sh"
+    dest: /usr/local/bin/backup.sh
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Make a backup now
+
+- name: Store the address and the token where only that user can read them
+  ansible.builtin.template:
+    src: backup-client.env.j2
+    dest: /etc/backup-client.env
+    owner: "{{ backup_client_user }}"
+    group: "{{ backup_client_user }}"
+    mode: "0400"
+  no_log: true
+  notify: Make a backup now
+
+- name: Install the systemd service
+  ansible.builtin.template:
+    src: backup-client.service.j2
+    dest: /etc/systemd/system/backup-client.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Make a backup now
+
+- name: Install the systemd timer
+  ansible.builtin.template:
+    src: backup-client.timer.j2
+    dest: /etc/systemd/system/backup-client.timer
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart the timer
+
+- name: Start the timer, now and after every reboot
+  ansible.builtin.systemd_service:
+    name: backup-client.timer
+    enabled: true
+    state: started
+    daemon_reload: true
+  notify: Make a backup now
+
+# Without this, a first run that installs everything but can't reach backup-monitor would never be
+# repaired: in the second run no file changes, so nothing would ask for a new backup.
+- name: See if the last backup failed
+  ansible.builtin.systemd_service:
+    name: backup-client.service
+    daemon_reload: true
+  register: backup_client_service
+  changed_when: backup_client_service.status.ActiveState == 'failed'
+  notify: Make a backup now
